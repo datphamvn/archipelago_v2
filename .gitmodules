@@ -1,0 +1,24 @@
+[submodule "submodules/funsearch"]
+	path = submodules/funsearch
+	url = https://github.com/google-deepmind/funsearch.git
+	shallow = true
+[submodule "submodules/aideml"]
+	path = submodules/aideml
+	url = https://github.com/WecoAI/aideml.git
+	shallow = true
+[submodule "submodules/Chain-of-Experts"]
+	path = submodules/Chain-of-Experts
+	url = https://github.com/xzymustbexzy/Chain-of-Experts.git
+	shallow = true
+[submodule "submodules/reevo"]
+	path = submodules/reevo
+	url = https://github.com/ai4co/reevo.git
+	shallow = true
+[submodule "submodules/EoH"]
+	path = submodules/EoH
+	url = https://github.com/FeiLiu36/EoH.git
+	shallow = true
+[submodule "submodules/MCTS-AHD"]
+	path = submodules/MCTS-AHD
+	url = https://github.com/zz1358m/MCTS-AHD-master.git
+	shallow = true

@@ -1,0 +1,73 @@
+"""YAML run configs in `config/`: load (with `base:` inheritance and overrides) and build the run objects."""
+import copy
+from pathlib import Path
+
+import yaml
+
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    merged = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _load(path: Path) -> dict:
+    raw = yaml.safe_load(path.read_text())
+    base = raw.pop("base", None)
+    return _deep_merge(_load(path.parent / base), raw) if base else raw
+
+
+def resolve_config_path(name_or_path) -> Path:
+    """`eoh` -> config/eoh.yaml; an existing .yaml path is used as is."""
+    path = Path(name_or_path)
+    if path.suffix in (".yaml", ".yml") and path.exists():
+        return path
+    candidate = CONFIG_DIR / f"{name_or_path}.yaml"
+    if not candidate.exists():
+        raise FileNotFoundError(f"No config {name_or_path!r} (looked for {path} and {candidate})")
+    return candidate
+
+
+def load_config(name_or_path, overrides=()) -> dict:
+    """Load a config and apply `dotted.key=value` overrides (values parsed as YAML); unknown keys are rejected."""
+    cfg = _load(resolve_config_path(name_or_path))
+    for override in overrides:
+        key, sep, value = override.partition("=")
+        if not sep:
+            raise ValueError(f"Override must look like key=value, got {override!r}")
+        node = cfg
+        *parents, leaf = key.strip().split(".")
+        for part in parents:
+            if not isinstance(node.get(part), dict):
+                raise KeyError(f"Override {key!r}: no section {part!r} in the config")
+            node = node[part]
+        if leaf not in node:
+            raise KeyError(f"Override {key!r}: no key {leaf!r} in the config")
+        node[leaf] = yaml.safe_load(value)
+    return cfg
+
+
+def build_llm(cfg):
+    from method.core import LLMClient
+    return LLMClient(**cfg["llm"])
+
+
+def build_evaluator(cfg, data):
+    from method.core import ParallelEvaluator
+    from method.core.evaluator import parse_cpu_list
+    ev = dict(cfg["evaluator"])
+    if ev["cpus"] is not None:
+        ev["cpus"] = parse_cpu_list(str(ev["cpus"]))
+    return ParallelEvaluator(data, timeout=cfg["timeout"], **ev)
+
+
+def build_method(cfg, problem_description, llm):
+    from method import METHODS
+    return METHODS[cfg["method"]](problem_description, timeout=cfg["timeout"], llm=llm, seed=cfg["seed"],
+                                  **cfg["params"])

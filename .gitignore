@@ -1,0 +1,14 @@
+# Datasets
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Run artifacts
+runs/
+cpu.lock
+
+# Secrets
+.env

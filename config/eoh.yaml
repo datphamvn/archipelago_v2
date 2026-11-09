@@ -1,0 +1,11 @@
+# EoH with the settings recommended in the paper (arXiv:2401.02051v3, Sec. 3.2 and 4.1).
+# Full paper run: budget: null -> pop_size + n_generations * len(operators) * pop_size = 10 + 20 * 5 * 10 = 1010.
+base: base.yaml
+method: eoh
+
+params:
+  pop_size: 10                    # N: 10 for TSP and FSSP (20 for online bin packing); also the initial heuristics
+  n_generations: 20
+  operators: [e1, e2, m1, m2, m3] # the five prompt strategies, each called N times per generation
+  n_parents: 5                    # p, parents for E1 and E2
+  num_samplers: 10                # = pop_size: a batch reads one population snapshot, so any value keeps the algorithm

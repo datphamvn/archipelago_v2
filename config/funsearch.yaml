@@ -1,0 +1,21 @@
+# FunSearch with the settings recommended in the paper (Romera-Paredes et al., Nature 2023: Methods,
+# Appendix A.1, Table E.2) and the reference code (submodules/funsearch/implementation/config.py).
+base: base.yaml
+method: funsearch
+
+params:
+  num_islands: 10                             # m
+  functions_per_prompt: 2                     # k, programs shown per prompt
+  reset_period: 14400                         # seconds (4 h) between resets of the weaker half of the islands
+  cluster_sampling_temperature_init: 0.1      # T0 in Eq. 1
+  cluster_sampling_temperature_period: 30000  # N in Eq. 1
+  program_sampling_temperature: 1.0           # T_program
+  samples_per_prompt: 4                       # LLM samples per prompt
+  num_samplers: 4                             # = samples_per_prompt: one prompt's samples in flight, like one paper
+                                              # sampler; more samplers read a staler database (paper: 15 for ~1M samples)
+
+# Paper LLM sampling (Table E.2). This overrides base.yaml (temperature 0.7, no top-p); delete this block to
+# keep the LLM settings identical across methods.
+llm:
+  temperature: 1.0
+  top_p: 0.95

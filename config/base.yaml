@@ -1,0 +1,24 @@
+# Shared run protocol. Every method config starts from this file (`base: base.yaml`) and may override any key.
+# Keep these identical across methods when comparing them.
+
+task: Crew scheduling   # folder name under src_dir
+src_dir: data
+timeout: 10             # per-instance solve timeout (s), as in CO-Bench
+budget: 64              # attempts per run (= upstream step() calls); null = the method's full paper run
+seed: 2024
+out: runs               # results go to <out>/<task>/<method>/<timestamp>/
+
+llm:                    # method.core.LLMClient (POST {base_url}/responses); the API key is OPENAI_API_KEY in .env
+  model: gpt-6-luna
+  base_url: https://api.openai.com/v1
+  temperature: 0.7
+  top_p: null           # null = not sent
+  reasoning_effort: high  # low | medium | high; null = not sent
+  max_tokens: 32768     # includes reasoning tokens; high effort used 6.5k-11k on a first-generation prompt
+  system_prompt: You are a helpful assistant.
+  max_concurrency: 16   # concurrent LLM requests per run
+
+evaluator:              # method.core.ParallelEvaluator
+  pin: core             # core = one physical core per instance (fair across methods); none = upstream scheduling
+  cpus: null            # e.g. "0-3,8-11"; null = all CPUs, shared with concurrent runs through core locks
+  num_workers: null     # null = one per core slot

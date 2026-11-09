@@ -1,0 +1,22 @@
+# MCTS-AHD with the settings recommended in the paper (arXiv:2501.08603v3: Sec. 3.2, Sec. 4 "Settings",
+# Appendix "Other Parameters", Algorithm 1). They equal the reference defaults in submodules/MCTS-AHD.
+# Full paper run: budget: null -> max_evaluations (T = 1000).
+base: base.yaml
+method: mcts_ahd
+
+params:
+  init_size: 4                       # N_I initial nodes (10 only for black-box tasks)
+  pop_size: 10                       # elite set E for e2 references (top 10, p ~ 1/(r + 10))
+  m: 5                               # e1 references drawn from 2..5 subtrees
+  operators: [e1, e2, m1, m2, s1]
+  operator_weights: [0, 1, 2, 2, 1]  # per expansion: e2 once, m1 and m2 k=2 times, s1 once (2k + 2 = 6 children)
+  exploration_constant_0: 0.1        # lambda_0, decayed linearly: lambda = lambda_0 * (T - t) / T
+  alpha: 0.5                         # progressive widening exponent
+  max_depth: 10                      # H
+  max_evaluations: 1000              # T, used when budget is null
+  num_workers: 6                     # = 2k + 2: every leaf expansion at once (more is never used)
+
+# Paper: "The temperature of LLMs is fixed at 1.0." This overrides base.yaml (0.7); delete this block to keep the
+# LLM settings identical across methods.
+llm:
+  temperature: 1.0

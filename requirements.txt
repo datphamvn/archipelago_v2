@@ -1,4 +1,9 @@
 # Basic
+pocketflow
+python-dotenv
+pyyaml
+pytest
+tqdm
 litellm
 openai
 anthropic
