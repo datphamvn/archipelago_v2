@@ -19,6 +19,7 @@ from typing import Optional
 from pocketflow import Flow
 
 from evaluation.utils import filter_dev
+from method.core.llm import TOKEN_KEYS, add_usage, take_thread_usage, zero_usage
 
 SOLVE_MARKER = "# Implement in Solve Function"
 TIMEOUT_HINT = "Your function has a {timeout}-second timeout; aim to return the best possible results within this limit."
@@ -83,6 +84,7 @@ class RunRecorder:
         self.t0 = time.time()
         self._lock = threading.Lock()
         self._first_id = {}   # code -> id of the first record with that code
+        take_thread_usage()   # so calls made before this run aren't charged to its first attempt
         if self.out_dir:
             self.out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -91,12 +93,15 @@ class RunRecorder:
         """Log one attempt; `evaluation=None` means nothing was evaluated (`meta["reason"]` says why).
 
         `parent_codes` are the programs shown in the attempt's prompt; they are logged as `parents`, the ids of the
-        records that first produced them, so every parent must already be recorded."""
+        records that first produced them, so every parent must already be recorded. `llm` is what the recording
+        thread spent on the LLM since its previous record."""
+        llm_usage = take_thread_usage()
         with self._lock:
             rec = {
                 "id": len(self.records) + 1,
                 "operator": operator,
                 "parents": [self._first_id[c] for c in parent_codes],
+                "llm": llm_usage,
                 "elapsed_s": round(time.time() - self.t0, 1),
                 "dev_score": None if evaluation is None else evaluation.score,
                 "test_score": None if evaluation is None else evaluation.test_score,
@@ -173,7 +178,13 @@ def run_method_flow(start_node, shared, recorder: RunRecorder, llm, summary_extr
     try:
         Flow(start=start_node).run(shared)
     finally:
-        summary = recorder.save({**summary_extra(), "llm_usage": llm.usage})
+        charged = zero_usage()
+        for rec in recorder.records:
+            add_usage(charged, rec["llm"])
+        # calls no attempt paid for, e.g. MCTS-AHD generations that found the budget used up
+        outside = {k: llm.usage[k] - charged[k] for k in TOKEN_KEYS}
+        summary = recorder.save({**summary_extra(), "llm_usage": dict(llm.usage),
+                                 "llm_usage_outside_attempts": outside})
     best = recorder.best
     return MethodResult(code=best and best["code"], dev_score=best and best["dev_score"],
                         test_score=best and best["test_score"], summary=summary)

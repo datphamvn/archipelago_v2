@@ -31,6 +31,7 @@ import numpy as np
 from pocketflow import Flow, Node
 
 from method.config import resolve_island
+from method.core.llm import TOKEN_KEYS, add_usage, thread_usage, zero_usage
 from method.core.workflow import (TIMEOUT_HINT, Evaluation, MethodResult, RunRecorder, ancestors, parallel_map,
                                   run_method_flow, split_problem_description)
 from method.eoh import EoH
@@ -66,16 +67,24 @@ def split_budget(budget, shares):
 
 
 class IslandLLM:
-    """The shared LLM client with one island's sampling settings; an explicit `temperature` still wins."""
+    """The shared LLM client with one island's sampling settings; an explicit `temperature` still wins.
+    `usage` is what this island spent, migrant descriptions included."""
 
     def __init__(self, llm, temperature, top_p):
         self.llm = llm
         self.temperature = temperature
         self.top_p = top_p
+        self.usage = zero_usage()
+        self._lock = threading.Lock()
 
     def __call__(self, prompt, temperature=None):
-        return self.llm(prompt, temperature=self.temperature if temperature is None else temperature,
+        before = dict(thread_usage())
+        text = self.llm(prompt, temperature=self.temperature if temperature is None else temperature,
                         top_p=self.top_p)
+        spent = {k: thread_usage()[k] - before[k] for k in TOKEN_KEYS}
+        with self._lock:
+            add_usage(self.usage, spent)
+        return text
 
 
 class IslandRecorder:
@@ -401,7 +410,7 @@ class Archipelago:
             scores = [r["dev_score"] for r in records if r["island"] == i and not r["failed"]]
             islands.append({**cfg, "budget": self.budgets[i], "attempts": sum(r["island"] == i for r in records),
                             "best_dev_score": max(scores, default=None), "immigrants_received": island.n_immigrants,
-                            **island.summary_extra()})
+                            "llm_usage": dict(island.llm.usage), **island.summary_extra()})
         return {"best_island": best and self.islands[best["island"]].name, "islands": islands,
                 "topology": self.topology, "sync": self.hub.sync, "migrations": len(self.hub.log),
                 "best_lineage": best and self.lineage(best["id"])}

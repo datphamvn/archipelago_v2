@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from evaluation.evaluate import Feedback  # noqa: E402
 from method.config import WORKER_KEY  # noqa: E402
+from method.core.llm import zero_usage  # noqa: E402
 
 METHOD_NAMES = ["eoh", "funsearch", "mcts_ahd"]
 ALL_METHOD_NAMES = METHOD_NAMES + ["archipelago"]
@@ -50,9 +51,8 @@ class InFlight:
 class FakeLLM:
     """`ok`: always a new valid program. `flaky`: 60% no code block, 15% the same duplicate program."""
 
-    usage = {}
-
     def __init__(self, mode="ok", latency=0.0, seed=0):
+        self.usage = zero_usage()
         self.mode = mode
         self.latency = latency
         self.rng = random.Random(seed)

@@ -1,6 +1,9 @@
 """OpenAI-compatible Responses API client shared by every method: thread-safe, bounded concurrency, retried on
 transient errors, usage-tracked. Settings come from the `llm:` section of the YAML config; the API key from
-`OPENAI_API_KEY` (in `.env`)."""
+`OPENAI_API_KEY` (in `.env`).
+
+Usage is also counted per thread: an attempt makes its LLM calls and its record in one thread, so the recorder can
+charge each attempt what its thread used since the previous record."""
 import os
 import random
 import threading
@@ -11,6 +14,32 @@ import openai
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+
+# cached tokens are part of input_tokens, reasoning tokens part of output_tokens
+TOKEN_KEYS = ("calls", "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens")
+_thread = threading.local()
+
+
+def zero_usage() -> dict:
+    return dict.fromkeys(TOKEN_KEYS, 0)
+
+
+def add_usage(total: dict, counts: dict):
+    for key in TOKEN_KEYS:
+        total[key] += counts[key]
+
+
+def thread_usage() -> dict:
+    """The current thread's usage since its last `take_thread_usage`."""
+    if not hasattr(_thread, "usage"):
+        _thread.usage = zero_usage()
+    return _thread.usage
+
+
+def take_thread_usage() -> dict:
+    usage = thread_usage()
+    _thread.usage = zero_usage()
+    return usage
 
 
 class LLMClient:
@@ -31,7 +60,7 @@ class LLMClient:
         self._client = openai.OpenAI(base_url=base_url, api_key=api_key, timeout=request_timeout, max_retries=0)
         self._slots = threading.BoundedSemaphore(max_concurrency)
         self._lock = threading.Lock()
-        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "retries": 0, "incomplete": 0}
+        self.usage = {**zero_usage(), "retries": 0, "incomplete": 0}
 
     def __call__(self, prompt: str, temperature=None, top_p=None) -> str:
         messages = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": prompt}]
@@ -46,11 +75,14 @@ class LLMClient:
                 with self._slots:
                     r = self._client.responses.create(model=self.model, input=messages,
                                                       max_output_tokens=self.max_tokens, **sampling)
+                counts = {"calls": 1, "input_tokens": r.usage.input_tokens,
+                          "cached_input_tokens": r.usage.input_tokens_details.cached_tokens,
+                          "output_tokens": r.usage.output_tokens,
+                          "reasoning_tokens": r.usage.output_tokens_details.reasoning_tokens}
                 with self._lock:
-                    self.usage["calls"] += 1
-                    self.usage["input_tokens"] += r.usage.input_tokens
-                    self.usage["output_tokens"] += r.usage.output_tokens
+                    add_usage(self.usage, counts)
                     self.usage["incomplete"] += r.status == "incomplete"
+                add_usage(thread_usage(), counts)
                 return r.output_text
             except openai.APIStatusError as e:
                 if e.status_code < 500 and e.status_code not in (408, 409, 429):
