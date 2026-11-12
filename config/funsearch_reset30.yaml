@@ -1,0 +1,8 @@
+# FunSearch with a 30-minute island reset instead of the paper's 4 h, everything else identical to funsearch.yaml.
+# The paper's period suits ~1M samples; at budget 500 a run lasts a few hours, so 4 h resets at most once, while
+# 30 min resets the weaker half of the islands several times. The reset is wall-clock, so the number of resets
+# depends on how fast the run goes: summary.json lists every reset (`resets`: record id and elapsed seconds).
+base: funsearch.yaml
+
+params:
+  reset_period: 1800

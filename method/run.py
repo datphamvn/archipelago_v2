@@ -3,6 +3,7 @@
     .venv/bin/python -m method.run eoh                                   # config/eoh.yaml (+ config/base.yaml)
     .venv/bin/python -m method.run eoh --set task="Aircraft landing" --set budget=null
     .venv/bin/python -m method.run funsearch --set params.num_samplers=8 --set llm.temperature=1.0
+    .venv/bin/python -m method.run archipelago --set params.topology=broadcast   # EoH + FunSearch + MCTS-AHD islands
     .venv/bin/python -m method.run path/to/my_config.yaml
 """
 import argparse
@@ -14,12 +15,16 @@ from pathlib import Path
 import yaml
 
 from evaluation import get_data
-from method.config import build_evaluator, build_llm, build_method, load_config
+from method.config import build_evaluator, build_llm, build_method, load_config, resolve_config_path
+
+
+def slug(text):
+    return re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_").lower()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="config name in config/ (eoh, funsearch, mcts_ahd) or a YAML path")
+    parser.add_argument("config", help="config name in config/ (eoh, funsearch, mcts_ahd, archipelago) or a YAML path")
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                         help="override an existing key, e.g. budget=null or params.num_samplers=8")
     args = parser.parse_args()
@@ -30,8 +35,8 @@ def main():
     llm = build_llm(cfg)
     method = build_method(cfg, data.problem_description, llm)
 
-    slug = re.sub(r"[^A-Za-z0-9]+", "_", cfg["task"]).strip("_").lower()
-    out_dir = Path(cfg["out"]) / slug / cfg["method"] / time.strftime("%Y%m%d-%H%M%S")
+    config_name = resolve_config_path(args.config).stem
+    out_dir = Path(cfg["out"]) / slug(cfg["task"]) / config_name / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     print(f"Running {method} on {cfg['task']!r}: budget={cfg['budget']} eval_workers={evaluator.num_workers} "

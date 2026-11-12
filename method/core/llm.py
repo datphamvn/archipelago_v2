@@ -33,11 +33,12 @@ class LLMClient:
         self._lock = threading.Lock()
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "retries": 0, "incomplete": 0}
 
-    def __call__(self, prompt: str, temperature=None) -> str:
+    def __call__(self, prompt: str, temperature=None, top_p=None) -> str:
         messages = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": prompt}]
         sampling = {"temperature": self.temperature if temperature is None else temperature}
-        if self.top_p is not None:
-            sampling["top_p"] = self.top_p
+        top_p = self.top_p if top_p is None else top_p
+        if top_p is not None:
+            sampling["top_p"] = top_p
         if self.reasoning_effort is not None:
             sampling["reasoning"] = {"effort": self.reasoning_effort}
         for attempt in range(self.max_retries):

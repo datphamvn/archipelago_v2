@@ -43,7 +43,7 @@ import re
 
 from pocketflow import Flow, Node
 
-from method.core.workflow import (TIMEOUT_HINT, Budget, MethodResult, RunRecorder, evaluate_code,
+from method.core.workflow import (TIMEOUT_HINT, Budget, IslandHooks, MethodResult, RunRecorder, evaluate_code,
                                   extract_code_blocks, parallel_map, run_method_flow)
 
 MAX_GENERATION_ATTEMPTS = 4
@@ -309,6 +309,7 @@ class Evaluate(Node):
         mcts, offspring = prep_res
         if not mcts.evals.claim():
             return None
+        mcts.start_attempt()
         return evaluate_code(mcts.evaluator, offspring["code"])
 
     def post(self, shared, prep_res, evaluation):
@@ -317,7 +318,8 @@ class Evaluate(Node):
             shared["offspring"] = None
             return "exhausted"
         offspring["objective"] = float("inf") if evaluation.failed else -round(evaluation.score, 5)
-        mcts.recorder.record(shared["operator"], offspring["code"], evaluation, objective=offspring["objective"])
+        mcts.recorder.record(shared["operator"], offspring["code"], evaluation, parent_codes=_parent_codes(shared),
+                             objective=offspring["objective"])
         rejected = offspring["objective"] == float("inf")
         if shared["context"] == "init":
             rejected = rejected or any(ind["objective"] == offspring["objective"] for ind in shared["pop"])
@@ -331,8 +333,13 @@ def _spend_failed_attempt(shared, code, reason):
     if not mcts.evals.claim():
         shared["offspring"] = None
         return "exhausted"
-    mcts.recorder.record(shared["operator"], code, None, reason=reason)
+    mcts.start_attempt()
+    mcts.recorder.record(shared["operator"], code, None, parent_codes=_parent_codes(shared), reason=reason)
     return _next_attempt(shared)
+
+
+def _parent_codes(shared):
+    return [ind["code"] for ind in shared["parents"] or []]
 
 
 def _next_attempt(shared):
@@ -381,6 +388,7 @@ class Search(Node):
     def exec(self, mcts):
         tree = mcts.tree
         while mcts.evals.remaining > 0:
+            mcts.absorb_immigrants()
             cur = tree.root
             while cur.children and cur.depth < tree.max_depth and mcts.evals.remaining > 0:
                 eval_remain = max(1 - mcts.evals.used / mcts.evals.total, 0)
@@ -392,7 +400,7 @@ class Search(Node):
             mcts.expand_node(cur, mcts.leaf_operators)
 
 
-class MCTSAHD:
+class MCTSAHD(IslandHooks):
     def __str__(self):
         return "MCTS-AHD"
 
@@ -450,15 +458,23 @@ class MCTSAHD:
         self.nodes_set = population_management(self.nodes_set + [offspring], self.pop_size)
         self.tree.add_child(cur, offspring)
 
-    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
-        random.seed(self.seed)
+    def setup(self, evaluator, budget, recorder):
         self.evaluator = evaluator
         self.evals = Budget(self.max_evaluations if budget is None else budget)
-        self.recorder = RunRecorder(str(self), out_dir, verbose)
+        self.recorder = recorder
         self.tree = MCTS(**self.tree_params)
         self.nodes_set = []
 
+    def build_flow(self):
+        """Return (start node, shared dict) of the top-level flow."""
         initialize, search = Initialize(), Search()
         initialize >> search
-        return run_method_flow(initialize, {"mcts": self}, self.recorder, self.llm,
-                               lambda: {"elite": [ind["objective"] for ind in self.nodes_set]})
+        return initialize, {"mcts": self}
+
+    def summary_extra(self):
+        return {"elite": [ind["objective"] for ind in self.nodes_set]}
+
+    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
+        random.seed(self.seed)
+        self.setup(evaluator, budget, RunRecorder(str(self), out_dir, verbose))
+        return run_method_flow(*self.build_flow(), self.recorder, self.llm, self.summary_extra)

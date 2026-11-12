@@ -1,0 +1,9 @@
+# Homogeneous control for archipelago.yaml: three MCTS-AHD islands, everything else identical (budget split, sync
+# ring migration). Compared with the heterogeneous archipelago, it isolates the effect of mixing methods.
+base: archipelago.yaml
+
+params:
+  islands:
+    - {config: mcts_ahd}
+    - {config: mcts_ahd}
+    - {config: mcts_ahd}

@@ -1,0 +1,21 @@
+# Heterogeneous archipelago: one island per method, each built from its own config (params and LLM sampling), on a
+# static share of `budget`, exchanging programs between epochs. Compare with eoh, funsearch and mcts_ahd at the same
+# `budget`. budget: null is rejected (FunSearch has no natural run length).
+base: base.yaml
+method: archipelago
+
+params:
+  islands:                   # {config: <name in config/ or YAML path>, params: {<overrides of that config's params>}}
+    - {config: eoh}
+    - {config: funsearch}
+    - {config: mcts_ahd}
+  budget_shares: [1, 1, 1]   # static split of `budget` (largest remainder): 500 -> 167/167/166
+  topology: ring             # ring: island i sends its best `migration_size` to island i+1
+                             # broadcast: the best program of all islands goes to every other island
+                             # none: no migration (isolated islands, the control for the effect of migration)
+  sync: true                 # true: every island pauses after `migration_interval` attempts of the epoch until all
+                             # islands reach it, then they migrate and continue (all islands at equal progress)
+                             # false: migrate every `migration_interval` attempts of all islands together; fast
+                             # islands run ahead
+  migration_interval: 16     # sync: attempts per island per epoch; async: attempts of all islands per epoch
+  migration_size: 1          # programs each island sends per epoch (ring)

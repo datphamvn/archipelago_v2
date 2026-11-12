@@ -16,7 +16,7 @@ llm:                    # method.core.LLMClient (POST {base_url}/responses); the
   reasoning_effort: high  # low | medium | high; null = not sent
   max_tokens: 32768     # includes reasoning tokens; high effort used 6.5k-11k on a first-generation prompt
   system_prompt: You are a helpful assistant.
-  max_concurrency: 16   # concurrent LLM requests per run
+  max_concurrency: 24   # concurrent LLM requests per run: >= archipelago's 10 + 4 + 6 samplers
 
 evaluator:              # method.core.ParallelEvaluator
   pin: core             # core = one physical core per instance (fair across methods); none = upstream scheduling

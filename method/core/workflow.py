@@ -82,15 +82,21 @@ class RunRecorder:
         self.best = None
         self.t0 = time.time()
         self._lock = threading.Lock()
+        self._first_id = {}   # code -> id of the first record with that code
         if self.out_dir:
             self.out_dir.mkdir(parents=True, exist_ok=True)
 
-    def record(self, operator: str, code: Optional[str], evaluation: Optional[Evaluation], **meta) -> dict:
-        """Log one attempt; `evaluation=None` means nothing was evaluated (`meta["reason"]` says why)."""
+    def record(self, operator: str, code: Optional[str], evaluation: Optional[Evaluation], parent_codes=(),
+               **meta) -> dict:
+        """Log one attempt; `evaluation=None` means nothing was evaluated (`meta["reason"]` says why).
+
+        `parent_codes` are the programs shown in the attempt's prompt; they are logged as `parents`, the ids of the
+        records that first produced them, so every parent must already be recorded."""
         with self._lock:
             rec = {
                 "id": len(self.records) + 1,
                 "operator": operator,
+                "parents": [self._first_id[c] for c in parent_codes],
                 "elapsed_s": round(time.time() - self.t0, 1),
                 "dev_score": None if evaluation is None else evaluation.score,
                 "test_score": None if evaluation is None else evaluation.test_score,
@@ -100,6 +106,8 @@ class RunRecorder:
                 **meta,
             }
             self.records.append(rec)
+            if code is not None:
+                self._first_id.setdefault(code, rec["id"])
             is_best = not rec["failed"] and (self.best is None or rec["dev_score"] > self.best["dev_score"])
             if is_best:
                 self.best = rec
@@ -113,6 +121,10 @@ class RunRecorder:
                 print(f"[{self.method}] #{rec['id']:<4} {operator:<4} dev={score:<18} best={best}"
                       f"{'  *' if is_best else ''}  t={rec['elapsed_s']}s", flush=True)
             return rec
+
+    def first_id(self, code: str) -> int:
+        with self._lock:
+            return self._first_id[code]
 
     def save(self, extra: dict) -> dict:
         with self._lock:
@@ -131,6 +143,29 @@ class RunRecorder:
                 if self.best:
                     (self.out_dir / "best.py").write_text(self.best["code"])
             return summary
+
+
+def ancestors(records, record_id) -> list:
+    """Ids of every ancestor of `record_id` through `parents` links, nearest first."""
+    by_id = {r["id"]: r for r in records}
+    seen, queue = [], list(by_id[record_id]["parents"])
+    while queue:
+        parent = queue.pop(0)
+        if parent in seen:
+            continue
+        seen.append(parent)
+        queue.extend(by_id[parent]["parents"])
+    return seen
+
+
+class IslandHooks:
+    """Points where a method can exchange programs with other islands; no-ops outside an archipelago."""
+
+    def absorb_immigrants(self):
+        """Called at the method's own synchronisation point, holding no lock."""
+
+    def start_attempt(self):
+        """Called right after an attempt is claimed, holding no lock; an island may pause here."""
 
 
 def run_method_flow(start_node, shared, recorder: RunRecorder, llm, summary_extra=dict) -> MethodResult:

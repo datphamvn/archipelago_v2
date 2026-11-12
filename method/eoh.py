@@ -30,8 +30,8 @@ import threading
 
 from pocketflow import Flow, Node
 
-from method.core.workflow import (TIMEOUT_HINT, MethodResult, RunRecorder, evaluate_code, run_method_flow,
-                                  run_parallel, split_problem_description)
+from method.core.workflow import (TIMEOUT_HINT, IslandHooks, MethodResult, RunRecorder, evaluate_code,
+                                  run_method_flow, run_parallel, split_problem_description)
 
 MAX_EXTRACT_ATTEMPTS = 4
 MAX_DUPLICATE_REGENERATIONS = 2
@@ -150,9 +150,17 @@ class Register(Node):
         offspring = shared["offspring"]
         with eoh.lock:
             eoh.recorder.record(shared["operator"], offspring and offspring["code"], shared.get("evaluation"),
+                                parent_codes=_parent_codes(shared["parents"]),
                                 objective=offspring and offspring["objective"])
             if offspring and offspring["objective"] is not None:
                 eoh.batch_offspring.append(offspring)
+
+
+def _parent_codes(parents):
+    """i1 has no parents, e1/e2 a list, m1-m3 a single individual."""
+    if parents is None:
+        return []
+    return [p["code"] for p in parents] if isinstance(parents, list) else [parents["code"]]
 
 
 def build_sample_flow():
@@ -187,6 +195,7 @@ class Evolve(Node):
         for generation in range(eoh.n_generations):
             if remaining <= 0:
                 return
+            eoh.absorb_immigrants()
             operators = [op for _ in range(eoh.pop_size) for op in eoh.operators][:remaining]
             remaining -= len(operators)
             offspring = eoh.run_batch(operators, population=list(eoh.population))
@@ -196,7 +205,7 @@ class Evolve(Node):
                       f"feasible, best objective={eoh.population[0]['objective']}", flush=True)
 
 
-class EoH:
+class EoH(IslandHooks):
     def __str__(self):
         return "EoH"
 
@@ -225,6 +234,7 @@ class EoH:
         pending = iter(operators)
 
         def make_shared():
+            self.start_attempt()
             with self.lock:
                 return {"eoh": self, "operator": next(pending), "population": population, "n_regenerations": 0}
 
@@ -289,15 +299,23 @@ class EoH:
                     f"{parents['code']}\nDo not give additional explanations.")
         raise ValueError(f"Unknown operator: {operator}")
 
-    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
-        random.seed(self.seed)
+    def setup(self, evaluator, budget, recorder):
         self.evaluator = evaluator
         self.budget = self.default_budget() if budget is None else budget
-        self.recorder = RunRecorder(str(self), out_dir, verbose)
+        self.recorder = recorder
         self.lock = threading.Lock()
         self.population = []
 
+    def build_flow(self):
+        """Return (start node, shared dict) of the top-level flow."""
         init, evolve = InitPopulation(), Evolve()
         init >> evolve
-        return run_method_flow(init, {"eoh": self}, self.recorder, self.llm,
-                               lambda: {"population": [ind["objective"] for ind in self.population]})
+        return init, {"eoh": self}
+
+    def summary_extra(self):
+        return {"population": [ind["objective"] for ind in self.population]}
+
+    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
+        random.seed(self.seed)
+        self.setup(evaluator, budget, RunRecorder(str(self), out_dir, verbose))
+        return run_method_flow(*self.build_flow(), self.recorder, self.llm, self.summary_extra)

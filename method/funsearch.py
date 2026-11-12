@@ -32,8 +32,8 @@ import time
 import numpy as np
 from pocketflow import Flow, Node
 
-from method.core.workflow import (Budget, MethodResult, RunRecorder, evaluate_code, extract_code_blocks,
-                                  run_method_flow, run_parallel, split_problem_description)
+from method.core.workflow import (Budget, IslandHooks, MethodResult, RunRecorder, evaluate_code,
+                                  extract_code_blocks, run_method_flow, run_parallel, split_problem_description)
 
 MAX_GENERATION_ATTEMPTS = 3
 
@@ -88,8 +88,9 @@ class Island:
         self.num_programs += 1
 
     def get_prompt(self):
+        """Return (prompt, codes of the programs shown in it)."""
         if not self.clusters:
-            return self.template
+            return self.template, []
         clusters = list(self.clusters.values())
         period = self.temperature_period
         temperature = self.temperature_init * (1 - (self.num_programs % period) / period)
@@ -97,7 +98,8 @@ class Island:
         k = min(len(clusters), self.functions_per_prompt)
         chosen = sorted((clusters[i] for i in np.random.choice(len(clusters), size=k, p=probs)),
                         key=lambda c: c.score)
-        return self._prompt([c.sample_program(self.program_temperature) for c in chosen])
+        programs = [c.sample_program(self.program_temperature) for c in chosen]
+        return self._prompt(programs), [p.code for p in programs]
 
     def _prompt(self, programs):
         prompt = self.template + "\n\n"
@@ -143,27 +145,31 @@ class ProgramsDatabase:
         self.last_reset_time = time.time()
         self.prompt_island = {}   # prompt_id -> island_id
         self._next_prompt_id = 0
-        self._current = None      # [prompt, island_id, remaining uses]
+        self._current = None      # [prompt, parent codes, island_id, remaining uses]
 
     def get_prompt(self):
-        if self._current is None or self._current[2] == 0:
+        """Return (prompt, prompt id, codes of the programs shown in the prompt)."""
+        if self._current is None or self._current[3] == 0:
             island_id = random.randrange(len(self.islands))
-            self._current = [self.islands[island_id].get_prompt(), island_id, self.samples_per_prompt]
-        self._current[2] -= 1
+            self._current = [*self.islands[island_id].get_prompt(), island_id, self.samples_per_prompt]
+        self._current[3] -= 1
         prompt_id = self._next_prompt_id
         self._next_prompt_id += 1
-        self.prompt_island[prompt_id] = self._current[1]
-        return self._current[0], prompt_id
+        self.prompt_island[prompt_id] = self._current[2]
+        return self._current[0], prompt_id, self._current[1]
 
     def register_seed(self, program):
         for island in self.islands:
             island.register(program)
 
     def register(self, prompt_id, program):
+        """Register a program; return True when this triggered a reset of the weaker islands."""
         self.islands[self.prompt_island[prompt_id]].register(program)
         if time.time() - self.last_reset_time > self.reset_period:
             self.reset_islands()
             self.last_reset_time = time.time()
+            return True
+        return False
 
     def best_scores(self):
         return [island.best.score if island.best else float("-inf") for island in self.islands]
@@ -185,11 +191,12 @@ class BuildPrompt(Node):
         return shared["fs"]
 
     def exec(self, fs):
+        fs.absorb_immigrants()
         with fs.lock:
             return fs.database.get_prompt()
 
     def post(self, shared, fs, result):
-        shared["prompt"], shared["prompt_id"] = result
+        shared["prompt"], shared["prompt_id"], shared["parent_codes"] = result
 
 
 class Generate(Node):
@@ -226,9 +233,11 @@ class Register(Node):
         fs = shared["fs"]
         evaluation = shared.get("evaluation")
         with fs.lock:
-            fs.recorder.record("gen", shared["code"], evaluation, prompt_id=shared["prompt_id"])
+            rec = fs.recorder.record("gen", shared["code"], evaluation, parent_codes=shared["parent_codes"],
+                                     prompt_id=shared["prompt_id"])
             if evaluation is not None and not evaluation.failed:
-                fs.database.register(shared["prompt_id"], Program(shared["code"], evaluation))
+                if fs.database.register(shared["prompt_id"], Program(shared["code"], evaluation)):
+                    fs.resets.append({"after_record": rec["id"], "elapsed_s": rec["elapsed_s"]})
 
 
 def build_sample_flow():
@@ -246,6 +255,7 @@ class SeedIslands(Node):
 
     def exec(self, fs):
         fs.budget.claim()
+        fs.start_attempt()
         return evaluate_code(fs.evaluator, fs.seed_code)
 
     def post(self, shared, fs, evaluation):
@@ -259,10 +269,14 @@ class Search(Node):
         return shared["fs"]
 
     def exec(self, fs):
-        run_parallel(fs.sample_flow, fs.budget.remaining, fs.num_samplers, lambda: {"fs": fs})
+        def make_shared():
+            fs.start_attempt()
+            return {"fs": fs}
+
+        run_parallel(fs.sample_flow, fs.budget.remaining, fs.num_samplers, make_shared)
 
 
-class FunSearch:
+class FunSearch(IslandHooks):
     def __str__(self):
         return "FunSearch"
 
@@ -282,18 +296,27 @@ class FunSearch:
         self.seed = seed
         self.sample_flow = build_sample_flow()
 
-    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
+    def setup(self, evaluator, budget, recorder):
         if budget is None or budget < 1:
             raise ValueError(f"FunSearch has no natural run length; set budget >= 1, got {budget!r}")
-        random.seed(self.seed)
-        np.random.seed(self.seed)
         self.evaluator = evaluator
         self.budget = Budget(budget)
-        self.recorder = RunRecorder(str(self), out_dir, verbose)
+        self.recorder = recorder
         self.database = ProgramsDatabase(self.problem_description, **self.db_params)
         self.lock = threading.Lock()
+        self.resets = []   # one entry per reset of the weaker islands (wall-clock `reset_period`)
 
+    def build_flow(self):
+        """Return (start node, shared dict) of the top-level flow."""
         seed_islands, search = SeedIslands(), Search()
         seed_islands >> search
-        return run_method_flow(seed_islands, {"fs": self}, self.recorder, self.llm,
-                               lambda: {"island_best": [i.best and i.best.score for i in self.database.islands]})
+        return seed_islands, {"fs": self}
+
+    def summary_extra(self):
+        return {"island_best": [i.best and i.best.score for i in self.database.islands], "resets": self.resets}
+
+    def run(self, evaluator, budget=64, out_dir=None, verbose=True) -> MethodResult:
+        random.seed(self.seed)
+        np.random.seed(self.seed)
+        self.setup(evaluator, budget, RunRecorder(str(self), out_dir, verbose))
+        return run_method_flow(*self.build_flow(), self.recorder, self.llm, self.summary_extra)

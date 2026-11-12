@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import CONCURRENCY_KEY, METHOD_NAMES, PROBLEM, ROOT, TOY_SOLVE, FakeEvaluator, FakeLLM
+from conftest import METHOD_NAMES, PROBLEM, ROOT, TOY_SOLVE, FakeEvaluator, FakeLLM
 from evaluation import Evaluator, get_data
-from method.config import build_method, load_config
+from method.config import WORKER_KEY, build_method, candidates_in_flight, load_config, resolve_island
 from method.core import ParallelEvaluator, parallel_map
 from method.core.evaluator import cpu_slots, parse_cpu_list
 
@@ -32,7 +32,8 @@ PAPER_LLM_SAMPLING_KEYS = {"temperature", "top_p"}
 # ── 1. configs ────────────────────────────────────────────────────────────────
 
 def test_configs_share_the_run_protocol():
-    configs = {name: load_config(name) for name in METHOD_NAMES}
+    configs = {name: load_config(name) for name in METHOD_NAMES + [
+        "archipelago", "archipelago_eoh", "archipelago_funsearch", "archipelago_mcts_ahd", "funsearch_reset30"]}
     reference = configs["eoh"]
     for name, cfg in configs.items():
         for key in SHARED_KEYS:
@@ -52,8 +53,35 @@ def test_concurrency_matches_each_methods_structure():
     assert funsearch["num_samplers"] == funsearch["samples_per_prompt"], "FunSearch: one prompt's samples in flight"
     leaf_expansions = sum(w for op, w in zip(mcts["operators"], mcts["operator_weights"]) if op != "e1")
     assert mcts["num_workers"] == leaf_expansions, "MCTS-AHD: all 2k+2 leaf expansions at once"
-    total = sum(load_config(name)["params"][CONCURRENCY_KEY[name]] for name in METHOD_NAMES)
+    total = sum(load_config(name)["params"][WORKER_KEY[name]] for name in METHOD_NAMES)
     assert total <= 32, "measured: the LLM endpoint serves 32 concurrent calls without retries"
+
+
+def island_workers(cfg):
+    return {island["method"]: candidates_in_flight(island)
+            for island in map(resolve_island, cfg["params"]["islands"])}
+
+
+def test_archipelago_islands_use_each_methods_worker_count():
+    """An island is the standalone method, so it keeps that method's unit of independent work; the run's samplers
+    fit in the LLM client and the endpoint."""
+    cfg = load_config("archipelago")
+    assert island_workers(cfg) == {name: candidates_in_flight(load_config(name)) for name in METHOD_NAMES}
+    assert candidates_in_flight(cfg) <= cfg["llm"]["max_concurrency"] <= 32
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_archipelago_measured_concurrency(sync):
+    """Islands never exceed their configured workers. Without sync, EoH's and FunSearch's samplers overlap; with
+    sync, islands that reach the barrier first pause, so only EoH's full wave is guaranteed."""
+    cfg = load_config("archipelago", [f"params.sync={str(sync).lower()}"])
+    evaluator = FakeEvaluator(latency=0.2)
+    method = build_method(cfg, PROBLEM, FakeLLM(latency=0.05))
+    method.run(evaluator, budget=60, verbose=False)
+    workers = island_workers(cfg)
+    peak = evaluator.in_flight.peak
+    lower = workers["eoh"] + workers["funsearch"] if not sync else workers["eoh"]
+    assert lower <= peak <= candidates_in_flight(cfg), f"archipelago peak {peak}"
 
 
 # ── 2. measured concurrency ───────────────────────────────────────────────────
@@ -61,7 +89,7 @@ def test_concurrency_matches_each_methods_structure():
 @pytest.mark.parametrize("name", METHOD_NAMES)
 def test_measured_concurrency_matches_config(name):
     cfg = load_config(name)
-    workers = cfg["params"][CONCURRENCY_KEY[name]]
+    workers = cfg["params"][WORKER_KEY[name]]
     evaluator = FakeEvaluator(latency=0.2)
     method = build_method(cfg, PROBLEM, FakeLLM(latency=0.05))
     method.run(evaluator, budget=30, verbose=False)

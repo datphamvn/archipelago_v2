@@ -12,10 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from evaluation.evaluate import Feedback  # noqa: E402
+from method.config import WORKER_KEY  # noqa: E402
 
 METHOD_NAMES = ["eoh", "funsearch", "mcts_ahd"]
-CONCURRENCY_KEY = {"eoh": "num_samplers", "funsearch": "num_samplers", "mcts_ahd": "num_workers"}
+ALL_METHOD_NAMES = METHOD_NAMES + ["archipelago"]
 PROBLEM = "Toy problem.\n\n# Implement in Solve Function\n\ndef solve(**kwargs):\n    return {}"
+
+
+def worker_overrides(name, workers):
+    """Config overrides that set a method's worker count; for the archipelago, every island's."""
+    if name != "archipelago":
+        return [f"params.{WORKER_KEY[name]}={workers}"]
+    islands = ", ".join(f"{{config: {m}, params: {{{WORKER_KEY[m]}: {workers}}}}}" for m in METHOD_NAMES)
+    return [f"params.islands=[{islands}]"]
 
 
 class InFlight:
@@ -50,7 +59,7 @@ class FakeLLM:
         self.lock = threading.Lock()
         self.calls = InFlight()
 
-    def __call__(self, prompt, temperature=None):
+    def __call__(self, prompt, temperature=None, top_p=None):
         with self.calls:
             time.sleep(self.latency)
         with self.lock:

@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+WORKER_KEY = {"eoh": "num_samplers", "funsearch": "num_samplers", "mcts_ahd": "num_workers"}
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -51,6 +52,26 @@ def load_config(name_or_path, overrides=()) -> dict:
             raise KeyError(f"Override {key!r}: no key {leaf!r} in the config")
         node[leaf] = yaml.safe_load(value)
     return cfg
+
+
+def resolve_island(spec) -> dict:
+    """An archipelago island `{config: <name>, params: {...}}`: its config with the island's params overrides."""
+    if "config" not in spec or set(spec) - {"config", "params"}:
+        raise ValueError(f"An island must be {{config: <name>, params: {{...}}}}, got {spec}")
+    cfg = load_config(spec["config"])
+    overrides = spec.get("params") or {}
+    unknown = set(overrides) - set(cfg["params"])
+    if unknown:
+        raise KeyError(f"Island {spec['config']!r}: unknown params {sorted(unknown)}")
+    cfg["params"].update(overrides)
+    return cfg
+
+
+def candidates_in_flight(cfg) -> int:
+    """Configured candidates in flight of a run; an archipelago sums its islands."""
+    if cfg["method"] == "archipelago":
+        return sum(candidates_in_flight(resolve_island(spec)) for spec in cfg["params"]["islands"])
+    return cfg["params"][WORKER_KEY[cfg["method"]]]
 
 
 def build_llm(cfg):
