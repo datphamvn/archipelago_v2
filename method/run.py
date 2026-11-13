@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from evaluation import get_data
+from method import METHODS
 from method.config import build_evaluator, build_llm, build_method, load_config, resolve_config_path
 
 
@@ -24,7 +25,7 @@ def slug(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="config name in config/ (eoh, funsearch, mcts_ahd, archipelago) or a YAML path")
+    parser.add_argument("config", help=f"config name in config/ ({', '.join(METHODS)}) or a YAML path")
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                         help="override an existing key, e.g. budget=null or params.num_samplers=8")
     args = parser.parse_args()

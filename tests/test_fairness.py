@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import METHOD_NAMES, PROBLEM, ROOT, TOY_SOLVE, FakeEvaluator, FakeLLM
+from conftest import ISLAND_NAMES, METHOD_NAMES, PROBLEM, ROOT, TOY_SOLVE, FakeEvaluator, FakeLLM
 from evaluation import Evaluator, get_data
 from method.config import WORKER_KEY, build_method, candidates_in_flight, load_config, resolve_island
 from method.core import ParallelEvaluator, parallel_map
@@ -48,13 +48,16 @@ def test_configs_share_the_run_protocol():
 def test_concurrency_matches_each_methods_structure():
     """Concurrency never changes scores (pinning) or core share (gate); it is set by each algorithm's own unit of
     independent work so that parallelism does not change the algorithm."""
-    eoh, funsearch, mcts = (load_config(name)["params"] for name in METHOD_NAMES)
+    eoh, funsearch, mcts, reevo, hsevo, partevo = (load_config(name)["params"] for name in METHOD_NAMES)
     assert eoh["num_samplers"] == eoh["pop_size"], "EoH: one wave per N samples of a batch"
     assert funsearch["num_samplers"] == funsearch["samples_per_prompt"], "FunSearch: one prompt's samples in flight"
     leaf_expansions = sum(w for op, w in zip(mcts["operators"], mcts["operator_weights"]) if op != "e1")
     assert mcts["num_workers"] == leaf_expansions, "MCTS-AHD: all 2k+2 leaf expansions at once"
+    assert reevo["num_workers"] == reevo["pop_size"], "ReEvo: all crossovers of a generation at once"
+    assert hsevo["num_workers"] == hsevo["pop_size"], "HSEvo: all crossovers of a generation at once"
+    assert partevo["num_workers"] == partevo["m"] * partevo["n_niches"], "PartEvo: one operator across all niches"
     total = sum(load_config(name)["params"][WORKER_KEY[name]] for name in METHOD_NAMES)
-    assert total <= 32, "measured: the LLM endpoint serves 32 concurrent calls without retries"
+    assert total <= 48, "measured: the LLM endpoint serves 48 concurrent calls without retries"
 
 
 def island_workers(cfg):
@@ -66,7 +69,7 @@ def test_archipelago_islands_use_each_methods_worker_count():
     """An island is the standalone method, so it keeps that method's unit of independent work; the run's samplers
     fit in the LLM client and the endpoint."""
     cfg = load_config("archipelago")
-    assert island_workers(cfg) == {name: candidates_in_flight(load_config(name)) for name in METHOD_NAMES}
+    assert island_workers(cfg) == {name: candidates_in_flight(load_config(name)) for name in ISLAND_NAMES}
     assert candidates_in_flight(cfg) <= cfg["llm"]["max_concurrency"] <= 32
 
 

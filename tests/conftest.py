@@ -15,7 +15,8 @@ from evaluation.evaluate import Feedback  # noqa: E402
 from method.config import WORKER_KEY  # noqa: E402
 from method.core.llm import zero_usage  # noqa: E402
 
-METHOD_NAMES = ["eoh", "funsearch", "mcts_ahd"]
+ISLAND_NAMES = ["eoh", "funsearch", "mcts_ahd"]   # the methods config/archipelago.yaml runs as islands
+METHOD_NAMES = ISLAND_NAMES + ["reevo", "hsevo", "partevo"]
 ALL_METHOD_NAMES = METHOD_NAMES + ["archipelago"]
 PROBLEM = "Toy problem.\n\n# Implement in Solve Function\n\ndef solve(**kwargs):\n    return {}"
 
@@ -24,7 +25,7 @@ def worker_overrides(name, workers):
     """Config overrides that set a method's worker count; for the archipelago, every island's."""
     if name != "archipelago":
         return [f"params.{WORKER_KEY[name]}={workers}"]
-    islands = ", ".join(f"{{config: {m}, params: {{{WORKER_KEY[m]}: {workers}}}}}" for m in METHOD_NAMES)
+    islands = ", ".join(f"{{config: {m}, params: {{{WORKER_KEY[m]}: {workers}}}}}" for m in ISLAND_NAMES)
     return [f"params.islands=[{islands}]"]
 
 
@@ -51,6 +52,8 @@ class InFlight:
 class FakeLLM:
     """`ok`: always a new valid program. `flaky`: 60% no code block, 15% the same duplicate program."""
 
+    temperature = 1.0
+
     def __init__(self, mode="ok", latency=0.0, seed=0):
         self.usage = zero_usage()
         self.mode = mode
@@ -59,7 +62,7 @@ class FakeLLM:
         self.lock = threading.Lock()
         self.calls = InFlight()
 
-    def __call__(self, prompt, temperature=None, top_p=None):
+    def __call__(self, prompt, temperature=None, top_p=None, system_prompt=None):
         with self.calls:
             time.sleep(self.latency)
         with self.lock:
@@ -71,6 +74,9 @@ class FakeLLM:
                 return "I am not able to write this."
             if r < 0.75:
                 return "{Same idea every time.}\n```python\ndef solve(**kwargs):\n    return {'dup': 1}\n```"
+        if "parameter_ranges" in prompt:
+            return (f"```python\ndef solve(alpha=0.5, **kwargs):\n    return {{'v': {n}, 'alpha': alpha}}\n```\n"
+                    "```python\nparameter_ranges = {'alpha': (0.0, 1.0)}\n```")
         return f"{{Idea number {n}.}}\n```python\ndef solve(**kwargs):\n    return {{'v': {n}}}\n```"
 
 

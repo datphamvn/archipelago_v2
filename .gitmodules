@@ -22,3 +22,11 @@
 	path = submodules/MCTS-AHD
 	url = https://github.com/zz1358m/MCTS-AHD-master.git
 	shallow = true
+[submodule "submodules/HSEvo"]
+	path = submodules/HSEvo
+	url = https://github.com/datphamvn/HSEvo.git
+	shallow = true
+[submodule "submodules/PartEvo"]
+	path = submodules/PartEvo
+	url = https://github.com/QingL2000/PartEvo.git
+	shallow = true

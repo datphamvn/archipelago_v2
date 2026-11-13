@@ -1,0 +1,19 @@
+# ReEvo with the settings recommended in the paper (arXiv:2402.01145, Table 2) and the reference config
+# (submodules/reevo/cfg/config.yaml).
+# Full paper run: budget: null -> seed + init_pop_size, then generations of pop_size crossovers and
+# int(pop_size * mutation_rate) mutations while fewer than max_fe evaluations: 1 + 30 + 5 * 15 = 106.
+base: base.yaml
+method: reevo
+
+params:
+  pop_size: 10                  # population size: parent pairs (crossovers) per generation
+  init_pop_size: 30             # initial population sampled from the seed prompt
+  mutation_rate: 0.5            # elitist mutations per generation = int(pop_size * mutation_rate) = 5
+  max_fe: 100                   # maximum number of evaluations, used when budget is null
+  init_temperature_offset: 0.3  # the initial population is sampled at temperature + 0.3 (reference code)
+  num_workers: 10               # = pop_size: a generation's crossovers read one population, so any value keeps the algorithm
+
+# Paper: LLM temperature 1 for generator and reflector. This overrides base.yaml (0.7); delete this block to keep the
+# LLM settings identical across methods.
+llm:
+  temperature: 1.0

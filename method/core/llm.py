@@ -62,8 +62,9 @@ class LLMClient:
         self._lock = threading.Lock()
         self.usage = {**zero_usage(), "retries": 0, "incomplete": 0}
 
-    def __call__(self, prompt: str, temperature=None, top_p=None) -> str:
-        messages = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": prompt}]
+    def __call__(self, prompt: str, temperature=None, top_p=None, system_prompt=None) -> str:
+        system = self.system_prompt if system_prompt is None else system_prompt
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         sampling = {"temperature": self.temperature if temperature is None else temperature}
         top_p = self.top_p if top_p is None else top_p
         if top_p is not None:

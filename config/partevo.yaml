@@ -1,0 +1,26 @@
+# PartEvo with the settings of the paper (Hu & Zhang, NeurIPS 2025, Appendix B.1 Table 8) and the reference run
+# scripts (submodules/PartEvo/examples/*/partevo_run.py).
+# Full paper run: budget: null -> max_samples (500 sampled algorithms, initialization included).
+base: base.yaml
+method: partevo
+
+params:
+  pop_size: 16                         # N; initialization stops at N valid individuals or 3N samples
+  n_niches: 4                          # K, K-means niches on Code Similarity Vectors
+  m: 2                                 # parents per niche for RE, CN, SE (LGE uses every niche member)
+  k: 2                                 # cooperating niches per CN prompt
+  archive_size: 40                     # E, sorted external archive
+  operators: [re, cn, se, lge]         # reference order; CN is `cc` in the released code
+  operator_weights: [1, 1, 1, 1]       # probability of applying each operator per generation
+  parent_selection: elite_roulette     # paper: niche best + roulette; `roulette` = released code
+  niche_management: roulette           # trimming each niche to its size; `elite_roulette` always keeps the niche best
+  selection_weights: reference         # roulette weights max + 1 - objective (near-uniform on CO-Bench's 0-1 scores);
+                                       # `rank` = 1 / rank, independent of the score scale
+  branch_novelty: 30                   # init: "differs from the existing algorithms by at least 30%"
+  max_samples: 500                     # used when budget is null
+  num_workers: 8                       # = m * K: the offspring of one RE/CN/SE operator across niches at once
+
+# Paper: LLM temperature 1. This overrides base.yaml (0.7); delete this block to keep the LLM settings identical
+# across methods.
+llm:
+  temperature: 1.0

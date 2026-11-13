@@ -43,6 +43,12 @@ swiglpk
 pymoso
 pyopt
 
+# PartEvo niche construction (CodeBLEU 0.7.1 is only on GitHub; PyPI 0.7.0 cannot load tree-sitter-python 0.23)
+scikit-learn
+codebleu @ https://github.com/k4black/codebleu/archive/b0edb622f6a52fe9d1edc407be5061d3e1462a7f.zip
+tree-sitter==0.23.2
+tree-sitter-python==0.23.0
+
 # The following need special handling:
 # conda install -c conda-forge omegaconf glpk
 # sudo apt install cgroup-tools

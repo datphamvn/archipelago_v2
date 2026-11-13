@@ -48,7 +48,9 @@ def charged(records):
 @pytest.mark.parametrize("name", METHOD_NAMES)
 def test_every_call_is_charged_to_an_attempt_or_reported_outside(make_client, name, mode):
     """EoH and FunSearch claim an attempt before generating, so they charge every call. MCTS-AHD claims after
-    generating, so its last generations can find the budget used up and are reported outside attempts."""
+    generating, so its last generations can find the budget used up and are reported outside attempts. ReEvo, HSEvo,
+    and PartEvo make per-generation calls (reflections, harmony-search rewrites, summaries) that belong to no single
+    attempt, so those are reported outside attempts too."""
     make_client()("a call in this thread before the run")
     client = make_client(mode, seed=3)
     method = build_method(load_config(name), PROBLEM, client)
@@ -56,10 +58,10 @@ def test_every_call_is_charged_to_an_attempt_or_reported_outside(make_client, na
     spent = charged(method.recorder.records)
     assert all(spent[k] + outside[k] == client.usage[k] for k in TOKEN_KEYS)
     assert client.usage["cached_input_tokens"] > 0 and client.usage["reasoning_tokens"] > 0
-    if name == "mcts_ahd":
-        assert all(v >= 0 for v in outside.values())
-    else:
+    if name in ("eoh", "funsearch"):
         assert all(v == 0 for v in outside.values())
+    else:
+        assert all(v >= 0 for v in outside.values())
 
 
 def test_archipelago_islands_add_up_to_the_run(make_client):

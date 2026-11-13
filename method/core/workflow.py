@@ -205,6 +205,10 @@ class Budget:
             self.used += 1
             return True
 
+    def claim_up_to(self, n: int) -> int:
+        """Claim up to `n` units; return how many were granted."""
+        return sum(self.claim() for _ in range(n))
+
     @property
     def remaining(self) -> int:
         with self._lock:

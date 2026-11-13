@@ -1,0 +1,24 @@
+# HSEvo with the settings of the reference config (submodules/HSEvo/cfg/config.yaml; paper: AAAI-25).
+# Full paper run: budget: null -> generations start while fewer than max_fe evaluations were made (seed included).
+# A generation costs pop_size crossovers + int(pop_size * mutation_rate) mutations + hm_size + max_iter harmony
+# search evaluations = 25, so a run without failed harmony searches makes 1 + 30 + 17 * 25 = 456 evaluations.
+base: base.yaml
+method: hsevo
+
+params:
+  pop_size: 10                  # population size: parent pairs (crossovers) per generation
+  init_pop_size: 30             # initial population, one scientist persona each (10 personas, cycled)
+  mutation_rate: 0.5            # elitist mutations per generation = int(pop_size * mutation_rate) = 5
+  max_fe: 450                   # maximum number of evaluations, used when budget is null
+  init_temperature_offset: 0.3  # the initial population is sampled at temperature + 0.3 (reference code)
+  hm_size: 5                    # harmony memory size: initial harmonies per harmony search
+  hmcr: 0.7                     # harmony memory consideration rate
+  par: 0.5                      # pitch adjusting rate
+  bandwidth: 0.2                # pitch adjustment, as a fraction of the parameter range
+  max_iter: 5                   # improvisations per harmony search
+  num_workers: 10               # = pop_size: a generation's crossovers read one population, so any value keeps the algorithm
+
+# Reference: temperature 1. This overrides base.yaml (0.7); delete this block to keep the LLM settings identical
+# across methods.
+llm:
+  temperature: 1.0

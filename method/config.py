@@ -5,7 +5,8 @@ from pathlib import Path
 import yaml
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
-WORKER_KEY = {"eoh": "num_samplers", "funsearch": "num_samplers", "mcts_ahd": "num_workers"}
+WORKER_KEY = {"eoh": "num_samplers", "funsearch": "num_samplers", "mcts_ahd": "num_workers", "reevo": "num_workers",
+              "hsevo": "num_workers", "partevo": "num_workers"}
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
