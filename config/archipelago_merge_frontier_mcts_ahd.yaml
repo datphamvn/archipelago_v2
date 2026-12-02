@@ -1,0 +1,11 @@
+# Homogeneous control for archipelago_merge_frontier.yaml: three MCTS-AHD islands plus the merging island, everything
+# else identical (adaptive allocation, frontier credit, sync ring migration). Compared with the final configuration,
+# it isolates the effect of mixing methods.
+base: archipelago_merge_frontier.yaml
+
+params:
+  islands:
+    - {config: mcts_ahd}
+    - {config: mcts_ahd}
+    - {config: mcts_ahd}
+    - {config: synthesis}

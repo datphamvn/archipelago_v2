@@ -1,0 +1,5 @@
+# archipelago.yaml with adaptive budget allocation only (the ablation for allocation).
+base: archipelago.yaml
+
+params:
+  allocation: adaptive

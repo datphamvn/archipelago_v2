@@ -1,0 +1,6 @@
+# archipelago_merge.yaml where budget follows progress on the overall best only (the fix for an island that holds the
+# best being starved while others catch up).
+base: archipelago_merge.yaml
+
+params:
+  credit: frontier

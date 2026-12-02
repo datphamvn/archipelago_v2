@@ -1,0 +1,6 @@
+# archipelago_merge_frontier.yaml where islands keep their own landscape: an island receives the overall best program
+# only after `patience` epochs without improving, instead of a ring migration every epoch.
+base: archipelago_merge_frontier.yaml
+
+params:
+  topology: stuck

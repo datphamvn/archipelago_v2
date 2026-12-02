@@ -8,9 +8,11 @@
 A run's weight is its configured candidates in flight (EoH/FunSearch `num_samplers`, MCTS-AHD `num_workers`; an
 archipelago sums its islands). Runs start, largest weight first, whenever their weight fits in `--capacity`, so
 concurrent runs never exceed it. Scores do not depend on which runs share the machine (evaluation is pinned to
-whole cores). Each run logs to runs/logs/batch/<task>__<config>.log; a run that fails is reported, not retried.
+whole cores). Each run logs to runs/logs/batch/<task>__<config>__<overrides>.log; a run that fails is reported,
+not retried.
 """
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -37,7 +39,7 @@ def main():
         parser.error("no runs: give --configs and --tasks, or --job")
     jobs = []
     for config, task in pairs:
-        cfg = load_config(config, [f"task={task}", *args.overrides])
+        cfg = load_config(config, [f"task={json.dumps(task)}", *args.overrides])
         if not (Path(cfg["src_dir"]) / task / "config.py").exists():
             raise FileNotFoundError(f"No data for task {task!r} in {cfg['src_dir']}/")
         weight = candidates_in_flight(cfg)
@@ -51,8 +53,8 @@ def main():
     running, results = [], []
 
     def start(job):
-        log = log_dir / f"{slug(job['task'])}__{job['config']}.log"
-        cmd = [sys.executable, "-m", "method.run", job["config"], "--set", f"task={job['task']}"]
+        log = log_dir / f"{slug(job['task'])}__{job['config']}__{slug('_'.join(args.overrides))}.log"
+        cmd = [sys.executable, "-m", "method.run", job["config"], "--set", f"task={json.dumps(job['task'])}"]
         for override in args.overrides:
             cmd += ["--set", override]
         with open(log, "w") as out:

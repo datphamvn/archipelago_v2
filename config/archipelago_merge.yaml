@@ -1,0 +1,12 @@
+# archipelago_adaptive.yaml plus a fourth island that merges the best programs of the three method islands.
+# The merging island starts once two method islands have programs; it earns budget only by beating every island,
+# and keeps min_share of each epoch otherwise.
+base: archipelago_adaptive.yaml
+
+params:
+  islands:
+    - {config: eoh}
+    - {config: funsearch}
+    - {config: mcts_ahd}
+    - {config: synthesis}
+  budget_shares: [3, 3, 3, 1]   # the merging island's share when no island improved

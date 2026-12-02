@@ -1,0 +1,7 @@
+# Cross-method recombination island (method/synthesis.py); it only runs inside an archipelago.
+base: base.yaml
+method: synthesis
+
+params:
+  num_samplers: 2   # merges in flight
+  top_k: 3          # each parent is drawn from its island's 3 best programs

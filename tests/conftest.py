@@ -12,21 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from evaluation.evaluate import Feedback  # noqa: E402
-from method.config import WORKER_KEY  # noqa: E402
+from method.config import WORKER_KEY, load_config  # noqa: E402
 from method.core.llm import zero_usage  # noqa: E402
 
 ISLAND_NAMES = ["eoh", "funsearch", "mcts_ahd"]   # the methods config/archipelago.yaml runs as islands
 METHOD_NAMES = ISLAND_NAMES + ["reevo", "hsevo", "partevo"]
-ALL_METHOD_NAMES = METHOD_NAMES + ["archipelago"]
+ALL_METHOD_NAMES = METHOD_NAMES + ["archipelago", "archipelago_adaptive_unseen", "archipelago_merge",
+                                   "archipelago_merge_stuck"]
 PROBLEM = "Toy problem.\n\n# Implement in Solve Function\n\ndef solve(**kwargs):\n    return {}"
 
 
 def worker_overrides(name, workers):
-    """Config overrides that set a method's worker count; for the archipelago, every island's."""
-    if name != "archipelago":
+    """Config overrides that set a method's worker count; for an archipelago, every island's."""
+    if not name.startswith("archipelago"):
         return [f"params.{WORKER_KEY[name]}={workers}"]
-    islands = ", ".join(f"{{config: {m}, params: {{{WORKER_KEY[m]}: {workers}}}}}" for m in ISLAND_NAMES)
-    return [f"params.islands=[{islands}]"]
+    islands = [spec["config"] for spec in load_config(name)["params"]["islands"]]
+    specs = ", ".join(f"{{config: {m}, params: {{{WORKER_KEY[m]}: {workers}}}}}" for m in islands)
+    return [f"params.islands=[{specs}]"]
 
 
 class InFlight:

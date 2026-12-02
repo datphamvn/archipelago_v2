@@ -5,7 +5,7 @@ import pytest
 from pocketflow import Node
 
 from conftest import ALL_METHOD_NAMES, PROBLEM, FakeEvaluator, FakeLLM, worker_overrides
-from method.archipelago import Migrant, split_budget
+from method.archipelago import Migrant, adaptive_shares, epoch_gains, split_budget
 from method.config import build_method, load_config
 from method.core.workflow import Evaluation
 
@@ -153,11 +153,13 @@ def test_sync_epochs_keep_islands_in_step(shares):
                    for entry in method.hub.log), "finished islands leave the barrier; the others go on"
 
 
+@pytest.mark.parametrize("config", ["archipelago", "archipelago_adaptive_unseen", "archipelago_merge",
+                                    "archipelago_merge_stuck"])
 @pytest.mark.parametrize("llm_mode", ["ok", "flaky"])
 @pytest.mark.parametrize("workers", [1, 6])
-def test_sync_never_deadlocks(llm_mode, workers):
-    method = make(FakeLLM(llm_mode, seed=workers), ["params.migration_interval=2"]
-                  + worker_overrides("archipelago", workers))
+def test_sync_never_deadlocks(config, llm_mode, workers):
+    method = build_method(load_config(config, ["params.migration_interval=2", *worker_overrides(config, workers)]),
+                          PROBLEM, FakeLLM(llm_mode, seed=workers))
     assert run_with_timeout(method, FakeEvaluator(fail_rate=0.2), 45) is None
     assert len(method.recorder.records) == 45
 
@@ -178,7 +180,7 @@ def test_a_crashed_island_does_not_block_the_others():
 def test_a_failed_migration_stops_the_run():
     method = make(FakeLLM(), ["params.migration_interval=4"])
 
-    def broken_export(k):
+    def broken_export():
         raise KeyError("export failed")
 
     method.islands[0].export_elite = broken_export
@@ -207,9 +209,97 @@ def test_homogeneous_archipelago_migrates(config):
     assert sum(island.n_immigrants for island in method.islands) > 0
 
 
+def test_adaptive_shares_follow_gains_with_a_floor():
+    assert adaptive_shares([0, 0.3, 0.1], [1, 1, 1], 0.1, [True] * 3) == pytest.approx([0.1, 0.625, 0.275])
+    assert adaptive_shares([0, 0, 0], [1, 2, 1], 0.1, [True] * 3) == [1, 2, 1], "no gain: back to budget_shares"
+    assert adaptive_shares([0.5, 0.2, 0], [1, 1, 1], 0.1, [False, True, True])[0] == 0, "finished islands get none"
+
+
+def test_frontier_credit_ignores_catching_up():
+    bests, starts = [0.95, 0.80, 0.99], [0.50, 0.80, 0.98]   # island 0 catches up, island 2 moves the frontier
+    assert epoch_gains(bests, starts, [False] * 3) == pytest.approx([0.45, 0, 0.01])
+    assert epoch_gains(bests, starts, [True] * 3) == pytest.approx([0, 0, 0.01])
+
+
+def test_stuck_islands_alone_receive_help():
+    method = build_method(load_config("archipelago_merge_stuck", ["params.migration_interval=4"]), PROBLEM,
+                          FakeLLM(seed=4))
+    assert run_with_timeout(method, FakeEvaluator(fail_rate=0.2), 200) is None
+    names = [island.name for island in method.islands]
+    routes = 0
+    for entry in method.hub.log:
+        for route in entry["routes"]:
+            routes += 1
+            assert entry["stalled"][names.index(route["to"])] >= method.patience, "help goes to stuck islands"
+    assert routes > 0
+
+
+def test_adaptive_islands_start_exactly_their_quotas():
+    k, budget = 4, 90
+    method = make(FakeLLM(seed=8), ["params.allocation=adaptive", f"params.migration_interval={k}"])
+    assert run_with_timeout(method, FakeEvaluator(fail_rate=0.2), budget) is None
+    assert len(method.recorder.records) == budget
+    done = [0, 0, 0]
+    for entry in method.hub.log:
+        done = [d + q for d, q in zip(done, entry["quotas"])]
+        assert entry["island_attempts"] == done and sum(entry["quotas"]) == 3 * k
+    assert len({tuple(entry["quotas"]) for entry in method.hub.log}) > 1, "the split follows the islands' gains"
+
+
+def test_send_unseen_never_sends_a_program_twice():
+    method = make(FakeLLM(seed=3), ["params.send_unseen=true", "params.migration_interval=8"])
+    method.run(FakeEvaluator(fail_rate=0.2), budget=150, verbose=False)
+    routes = [(route["to"], route["record_id"]) for entry in method.hub.log for route in entry["routes"]]
+    assert routes and len(routes) == len(set(routes))
+    pending = sum(len(inbox) for inbox in method.hub.inboxes)   # EoH absorbs only between generations
+    assert sum(island.n_immigrants for island in method.islands) + pending == len(routes), \
+        "every send is new to its target"
+
+
+@pytest.mark.parametrize("override", ["params.allocation=adaptive", "params.topology=stuck"])
+def test_epoch_based_settings_need_sync(override):
+    with pytest.raises(ValueError):
+        make(FakeLLM(), [override, "params.sync=false"])
+
+
+def test_merges_combine_the_method_islands_and_reach_them():
+    method = build_method(load_config("archipelago_merge", ["params.migration_interval=8"]), PROBLEM, FakeLLM(seed=2))
+    assert run_with_timeout(method, FakeEvaluator(fail_rate=0.2), 200) is None
+    by_id = {r["id"]: r for r in method.recorder.records}
+    merges = [r for r in by_id.values() if r["operator"] == "synthesis4:merge"]
+    assert merges and method.hub.log[0]["quotas"][3] == 0, "no merge before the first epoch's programs"
+    assert all(len(set(merge["parents"])) == len(merge["parents"]) >= 2 for merge in merges), "distinct parents"
+    sent = {route["to"] for entry in method.hub.log for route in entry["routes"] if route["from"] == "synthesis4"}
+    assert sent == {"eoh1", "funsearch2", "mcts_ahd3"}
+
+
+@pytest.mark.parametrize("method_name", ["eoh", "funsearch", "mcts_ahd"])
+def test_merges_combine_islands_of_one_method(method_name):
+    config = f"archipelago_merge_frontier_{method_name}"
+    method = build_method(load_config(config, ["params.migration_interval=8"]), PROBLEM, FakeLLM(seed=2))
+    assert run_with_timeout(method, FakeEvaluator(fail_rate=0.2), 200) is None
+    assert len(method.recorder.records) == 200
+    by_id = {r["id"]: r for r in method.recorder.records}
+    merges = [r for r in by_id.values() if r["operator"] == "synthesis4:merge"]
+    assert merges and all(len(set(merge["parents"])) == len(merge["parents"]) >= 2 for merge in merges)
+    assert {by_id[p]["island"] for merge in merges for p in merge["parents"]} >= {0, 1, 2}, "parents of every copy"
+    sent = {route["to"] for entry in method.hub.log for route in entry["routes"] if route["from"] == "synthesis4"}
+    assert sent == {f"{method_name}{i}" for i in (1, 2, 3)}
+
+
+def test_a_merging_island_needs_adaptive_allocation():
+    with pytest.raises(ValueError):
+        build_method(load_config("archipelago_merge", ["params.allocation=static"]), PROBLEM, FakeLLM())
+
+
 @pytest.mark.parametrize("override", [
     "params.topology=star",
     "params.sync=maybe",
+    "params.send_unseen=maybe",
+    "params.credit=best",
+    "params.patience=0",
+    "params.allocation=greedy",
+    "params.min_share=0.5",
     "params.budget_shares=[1, 1]",
     "params.budget_shares=[1, 0, 1]",
     "params.islands=[{config: eoh}]",

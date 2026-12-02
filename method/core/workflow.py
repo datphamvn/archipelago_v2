@@ -215,6 +215,10 @@ class Budget:
             return self.total - self.used
 
 
+class BudgetSpent(Exception):
+    """A budget shared with other searches ran out; the method stops where it is."""
+
+
 def run_parallel(sample_flow, n_runs: int, num_workers: int, make_shared):
     """Run `sample_flow` `n_runs` times, keeping up to `num_workers` runs in flight (steady state).
 
@@ -229,7 +233,8 @@ def run_parallel(sample_flow, n_runs: int, num_workers: int, make_shared):
             try:
                 sample_flow.run(make_shared())
             except Exception as e:
-                traceback.print_exc()
+                if not isinstance(e, BudgetSpent):
+                    traceback.print_exc()
                 errors.append(e)
 
     threads = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, min(num_workers, n_runs)))]

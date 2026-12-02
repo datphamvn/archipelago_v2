@@ -6,7 +6,7 @@ import yaml
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 WORKER_KEY = {"eoh": "num_samplers", "funsearch": "num_samplers", "mcts_ahd": "num_workers", "reevo": "num_workers",
-              "hsevo": "num_workers", "partevo": "num_workers"}
+              "hsevo": "num_workers", "partevo": "num_workers", "synthesis": "num_samplers"}
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -51,7 +51,12 @@ def load_config(name_or_path, overrides=()) -> dict:
             node = node[part]
         if leaf not in node:
             raise KeyError(f"Override {key!r}: no key {leaf!r} in the config")
-        node[leaf] = yaml.safe_load(value)
+        old, new = node[leaf], yaml.safe_load(value)
+        numbers = isinstance(old, (int, float)) and isinstance(new, (int, float))
+        if old is not None and new is not None and not numbers and type(old) is not type(new):
+            raise ValueError(f"Override {key!r}: {value!r} parses as {type(new).__name__}, the config has "
+                             f"{type(old).__name__} (quote strings that contain ': ')")
+        node[leaf] = new
     return cfg
 
 

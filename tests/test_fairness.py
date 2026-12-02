@@ -33,7 +33,10 @@ PAPER_LLM_SAMPLING_KEYS = {"temperature", "top_p"}
 
 def test_configs_share_the_run_protocol():
     configs = {name: load_config(name) for name in METHOD_NAMES + [
-        "archipelago", "archipelago_eoh", "archipelago_funsearch", "archipelago_mcts_ahd", "funsearch_reset30"]}
+        "archipelago", "archipelago_eoh", "archipelago_funsearch", "archipelago_mcts_ahd", "funsearch_reset30",
+        "archipelago_adaptive", "archipelago_adaptive_frontier", "archipelago_unseen", "archipelago_adaptive_unseen",
+        "archipelago_merge", "archipelago_merge_frontier", "archipelago_merge_stuck", "archipelago_merge_frontier_eoh",
+        "archipelago_merge_frontier_funsearch", "archipelago_merge_frontier_mcts_ahd"]}
     reference = configs["eoh"]
     for name, cfg in configs.items():
         for key in SHARED_KEYS:

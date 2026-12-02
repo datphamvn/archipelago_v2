@@ -1,0 +1,5 @@
+# archipelago.yaml that only sends programs the target hasn't seen (the ablation for migration).
+base: archipelago.yaml
+
+params:
+  send_unseen: true

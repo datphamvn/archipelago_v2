@@ -1,0 +1,6 @@
+# archipelago.yaml with both improvements: adaptive budget allocation and migration of unseen programs only.
+base: archipelago.yaml
+
+params:
+  allocation: adaptive
+  send_unseen: true

@@ -37,8 +37,9 @@ def main():
     method = build_method(cfg, data.problem_description, llm)
 
     config_name = resolve_config_path(args.config).stem
-    out_dir = Path(cfg["out"]) / slug(cfg["task"]) / config_name / time.strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    run_name = f"{time.strftime('%Y%m%d-%H%M%S')}-seed{cfg['seed']}"
+    out_dir = Path(cfg["out"]) / slug(cfg["task"]) / config_name / run_name
+    out_dir.mkdir(parents=True)   # two runs must never share a folder
     (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     print(f"Running {method} on {cfg['task']!r}: budget={cfg['budget']} eval_workers={evaluator.num_workers} "
           f"model={llm.model} -> {out_dir}\nparams={json.dumps(cfg['params'])}", flush=True)

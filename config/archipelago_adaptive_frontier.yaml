@@ -1,0 +1,7 @@
+# archipelago_merge_frontier.yaml without the merging island: the three method islands with adaptive allocation and
+# frontier credit. Compared with the final configuration, it isolates the effect of the merging island
+# (archipelago_adaptive.yaml also differs in the credit rule).
+base: archipelago_adaptive.yaml
+
+params:
+  credit: frontier
