@@ -1,7 +1,11 @@
 """Concurrent drop-in for `evaluation.Evaluator`.
 
 Scores and feedback strings are computed exactly as upstream (same per-instance subprocess + timeout, same
-`norm_score` / `filter_dev` / `average_score` / `get_feedback`). Only scheduling differs:
+`norm_score` / `filter_dev` / `average_score` / `get_feedback`), with one exception: `solve` gets its own copy of
+the instance. Upstream passes one object to `solve` and to `eval_func`, so a program that changes its input in
+place is scored on the changed instance (a solver that reduced the cost matrix of the assignment problem in place
+scored 322 instead of 1.0). The time the copy takes is added to the timeout, so a program has the same time as
+before. Otherwise only scheduling differs:
 - instance runs from every concurrent `evaluate()` call share one bounded worker pool (FIFO), so several
   candidates can be evaluated at once without oversubscribing the CPU;
 - there is no global `cpu.lock`, and instances are loaded once and cached;
@@ -15,6 +19,7 @@ Scores and feedback strings are computed exactly as upstream (same per-instance 
 import fcntl
 import multiprocessing as mp
 import os
+import pickle
 import random
 import signal
 import threading
@@ -22,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from evaluation.evaluate import Evaluator, Feedback, evaluate_instance
+from evaluation.evaluate import Evaluator, Feedback
 from evaluation.utils import average_score, capture_all_output, filter_dev, filter_test, import_func
 
 
@@ -99,7 +104,21 @@ class CoreSlots:
         os.close(fd)
 
 
-def _instance_worker(instance, solve_source, config_path, queue, cores):
+def evaluate_instance(instance, solve, eval_func, copy_seconds=None):
+    """As upstream `evaluation.evaluate.evaluate_instance`, but `solve` works on a copy of the instance and
+    `eval_func` scores its solution on the instance as loaded. `copy_seconds.value` is set to the time of the copy.
+    The copy is made with pickle, as the instance came into this process, which is 3 to 4 times faster than
+    `copy.deepcopy` on the large instances (0.7 s instead of 2.6 s on a graph of 15 MB)."""
+    start = time.perf_counter()
+    own_instance = pickle.loads(pickle.dumps(instance, protocol=pickle.HIGHEST_PROTOCOL))
+    if copy_seconds is not None:
+        copy_seconds.value = time.perf_counter() - start
+    solution = solve(**own_instance)
+    solution = {str(k): v for k, v in solution.items()}
+    return eval_func(**instance, **solution)
+
+
+def _instance_worker(instance, solve_source, config_path, queue, cores, copy_seconds):
     try:
         os.setpgrp()
         if cores:
@@ -110,7 +129,7 @@ def _instance_worker(instance, solve_source, config_path, queue, cores):
         if "solve" not in namespace:
             raise ValueError("The source code does not define a 'solve' function.")
         with capture_all_output():
-            result = evaluate_instance(instance, namespace["solve"], eval_func)
+            result = evaluate_instance(instance, namespace["solve"], eval_func, copy_seconds)
         queue.put(result)
     except Exception as e:
         queue.put(f"Exception: {str(e)}")
@@ -150,10 +169,13 @@ class ParallelEvaluator(Evaluator):
         cores, slot_fd = self._slots.acquire() if self._slots is not None else (None, None)
         try:
             result_queue = self._ctx.Queue()
-            process = self._ctx.Process(target=_instance_worker,
-                                        args=(instance, solve_source, self.data.config_path, result_queue, cores))
+            copy_seconds = self._ctx.Value("d", 0.0, lock=False)
+            process = self._ctx.Process(target=_instance_worker, args=(
+                instance, solve_source, self.data.config_path, result_queue, cores, copy_seconds))
             process.start()
             process.join(self.timeout + 1)
+            if process.is_alive():
+                process.join(copy_seconds.value)   # the copy of the instance is not the program's time
             if process.is_alive():
                 try:
                     os.killpg(process.pid, signal.SIGKILL)

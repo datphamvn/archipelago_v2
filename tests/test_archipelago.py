@@ -1,5 +1,6 @@
 """Heterogeneous archipelago: same budget unit as a single method, static split, and working migration."""
 import threading
+import time
 
 import pytest
 from pocketflow import Node
@@ -316,3 +317,33 @@ def test_budget_must_cover_every_island():
         make(FakeLLM()).run(FakeEvaluator(), budget=None, verbose=False)
     with pytest.raises(ValueError):
         make(FakeLLM()).run(FakeEvaluator(), budget=2, verbose=False)
+
+
+class FailsWhileSiblingsWait(FakeLLM):
+    """The fifth FunSearch prompt is answered slowly and then refused for good. By then the island's other samplers
+    have recorded their attempts and wait for the next epoch, which starts when the island has recorded its quota."""
+
+    def __init__(self):
+        super().__init__()
+        self.funsearch_calls = 0
+
+    def __call__(self, prompt, temperature=None, top_p=None, system_prompt=None):
+        if prompt.startswith("You are an expert in Operation Research problem"):
+            with self.lock:
+                self.funsearch_calls += 1
+                fails = self.funsearch_calls == 5
+            if fails:
+                time.sleep(0.5)
+                raise RuntimeError("the provider refused the request")
+        return super().__call__(prompt, temperature, top_p, system_prompt)
+
+
+def test_an_attempt_that_fails_while_its_island_waits_at_the_barrier_does_not_deadlock():
+    """The failed attempt is never recorded, so its island never reaches its quota: without `MigrationHub.abandon`
+    the island's other samplers wait for the next epoch and the other islands wait for the island (a run hung this
+    way for 14 hours on Dec 11, 2026)."""
+    method = make(FailsWhileSiblingsWait(), ["params.migration_interval=4"])
+    error = run_with_timeout(method, FakeEvaluator(), 60, timeout=30)
+    assert isinstance(error, RuntimeError) and "refused" in f"{error} {error.__cause__}"
+    assert [len(island_records(method, i)) for i in (0, 2)] == [20, 20], "the other islands finish their budgets"
+    assert len(island_records(method, 1)) < 20

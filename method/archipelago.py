@@ -78,19 +78,26 @@ def split_budget(budget, shares):
 
 class IslandLLM:
     """The shared LLM client with one island's sampling settings; an explicit `temperature` still wins.
-    `usage` is what this island spent, migrant descriptions included."""
+    `usage` is what this island spent, migrant descriptions included. `on_error` is called when a call raises,
+    before the error ends the island's attempt."""
 
     def __init__(self, llm, temperature, top_p):
         self.llm = llm
         self.temperature = temperature
         self.top_p = top_p
         self.usage = zero_usage()
+        self.on_error = None
         self._lock = threading.Lock()
 
     def __call__(self, prompt, temperature=None):
         before = dict(thread_usage())
-        text = self.llm(prompt, temperature=self.temperature if temperature is None else temperature,
-                        top_p=self.top_p)
+        try:
+            text = self.llm(prompt, temperature=self.temperature if temperature is None else temperature,
+                            top_p=self.top_p)
+        except Exception as e:
+            if self.on_error is not None:
+                self.on_error(e)
+            raise
         spent = {k: thread_usage()[k] - before[k] for k in TOKEN_KEYS}
         with self._lock:
             add_usage(self.usage, spent)
@@ -182,6 +189,7 @@ class MigrationHub:
         self.island_best = [None] * n
         self.epoch_start_best = [None] * n
         self.done = [False] * n
+        self.failed = [None] * n   # the error that ended an island, see `abandon`
         self.error = None
 
     # ── schedule ──
@@ -206,9 +214,12 @@ class MigrationHub:
             return
         with self.cond:
             self.cond.wait_for(lambda: self.started[index] < self.quotas[index] or self._spent()
-                               or self.error is not None)
+                               or self.error is not None or self.done[index])
             if self.error is not None:
                 raise RuntimeError("migration failed; stopping the island") from self.error
+            if self.done[index]:
+                raise RuntimeError("another attempt of the island failed; stopping the island") \
+                    from self.failed[index]
             if self._spent():
                 raise BudgetSpent()
             self.started[index] += 1
@@ -228,6 +239,14 @@ class MigrationHub:
         with self.cond:
             self.done[index] = True
             self.cond.notify_all()
+
+    def abandon(self, index, error):
+        """An attempt of island `index` raised `error`, so the island is ending. The failed attempt is never
+        recorded and the island never reaches its quota: its samplers that wait for the next epoch are released
+        here, and the other islands stop waiting for it. Without this they all wait for ever."""
+        with self.cond:
+            self.failed[index] = error
+        self.finish(index)
 
     def _at_barrier(self):
         return all(done or (started == quota and recorded == quota)
@@ -389,6 +408,7 @@ class IslandMixin:
     def attach(self, index, hub):
         self.index = index
         self.hub = hub
+        self.llm.on_error = lambda error: hub.abandon(index, error)
         self.known_codes = set()   # every program this island generated or received
         self.evaluations = {}      # code -> Evaluation of its feasible programs, for export
         self.n_immigrants = 0

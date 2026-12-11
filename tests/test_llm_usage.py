@@ -73,3 +73,56 @@ def test_archipelago_islands_add_up_to_the_run(make_client):
     for index, usage in enumerate(per_island):
         spent = charged([r for r in method.recorder.records if r["island"] == index])
         assert usage["calls"] > 0 and all(spent[k] <= usage[k] for k in TOKEN_KEYS)
+
+
+def _http_400(message):
+    import httpx
+    import openai
+    response = httpx.Response(400, request=httpx.Request("POST", "http://localhost:9/responses"))
+    return openai.BadRequestError(f"Error code: 400 - {message}", response=response, body=None)
+
+
+BLOCKED = '{"error": {"code": "invalid_response", "message": "Request blocked."}}'
+FLAGGED = '{"error": {"code": "invalid_prompt", "message": "Invalid prompt: your prompt was flagged"}}'
+
+
+@pytest.mark.parametrize("refusal", [BLOCKED, FLAGGED])
+def test_a_refused_response_is_sampled_again(make_client, monkeypatch, refusal):
+    """The provider's filter refuses single responses (HTTP 400); the same prompt is sent again, as after a
+    transient error, and the refusal is counted."""
+    import openai
+    from method.core import llm as llm_module
+
+    monkeypatch.setattr(llm_module.time, "sleep", lambda seconds: None)
+    client = make_client()
+    answer, failures = client._client.responses.create, [_http_400(refusal), _http_400(refusal)]
+
+    def create(**request):
+        if failures:
+            raise failures.pop()
+        return answer(**request)
+
+    client._client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    assert "def solve" in client("a prompt")
+    assert (client.usage["calls"], client.usage["refused"], client.usage["retries"]) == (1, 2, 2)
+
+    failures.extend(_http_400(refusal) for _ in range(client.max_retries))
+    with pytest.raises(openai.BadRequestError):
+        client("a prompt")   # refused every time: the error is raised
+    assert client.usage["refused"] == 2 + client.max_retries and not failures
+
+
+def test_another_bad_request_is_not_retried(make_client):
+    import openai
+
+    client = make_client()
+    calls = []
+
+    def create(**request):
+        calls.append(request)
+        raise _http_400('{"error": {"code": "context_length_exceeded", "message": "too long"}}')
+
+    client._client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    with pytest.raises(openai.BadRequestError):
+        client("a prompt")
+    assert len(calls) == 1 and client.usage["refused"] == 0 and client.usage["retries"] == 0
